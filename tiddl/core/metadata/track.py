@@ -166,14 +166,10 @@ def normalize_credits_keys(
 def _track_artist_names(track: Track) -> list[str]:
     """Return artist names with TIDAL's primary artist first."""
 
-    if track.artist is None:
-        return [artist.name.strip() for artist in track.artists]
-
-    return [track.artist.name.strip()] + [
-        artist.name.strip()
-        for artist in track.artists
-        if artist.id != track.artist.id
+    names = ([track.artist.name] if track.artist else []) + [
+        artist.name for artist in track.artists
     ]
+    return list(dict.fromkeys(names))
 
 
 def add_track_metadata(
@@ -201,7 +197,7 @@ def add_track_metadata(
         track_number=str(track.trackNumber),
         disc_number=str(track.volumeNumber),
         copyright=track.copyright,
-        album_artist=album_artist,
+        album_artist=track.artist.name if track.artist else album_artist,
         artists=_track_artist_names(track),
         album_title=track.album.title,
         date=date,

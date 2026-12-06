@@ -8,21 +8,14 @@ from tiddl.core.utils.sanitize import sanitize_string
 
 def _clean_segment(text: str) -> str:
     """
-    Clean a single path segment using sanitize_string plus extra rules
-    to keep it safe for Windows / NAS filesystems.
-
-    - Uses sanitize_string for base cleanup.
-    - Collapses multiple dots ("..", "...") into a single dot.
-    - Removes trailing dots and spaces (Windows forbids them).
-    - Collapses multiple spaces into one.
-    - Ensures the segment is never empty (uses "_" as fallback).
+    Clean a path segment for the Mac's APFS destination and Finder.
+    Keep spelling, Unicode, punctuation, dots and spacing where permitted.
+    Existing tracks are found by ID before downloading a new path.
     """
 
-    text = sanitize_string(text)
-    text = re.sub(r"\.{2,}", ".", text)
-    text = text.rstrip(" .")
-    text = re.sub(r"\s{2,}", " ", text)
-    text = text.strip()
+    # APFS: slash and NUL are forbidden; colon is reserved by Finder.
+    # Preserve punctuation, spacing, Unicode and dots in all other positions.
+    text = re.sub(r"[/\x00:]", "", text)
 
     return text or "_"
 

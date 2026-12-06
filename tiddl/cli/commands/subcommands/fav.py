@@ -1,4 +1,6 @@
 import typer
+from datetime import datetime
+from pydantic import BaseModel
 from typing import cast
 from typing_extensions import Annotated
 
@@ -7,6 +9,62 @@ from tiddl.cli.utils.resource import ResourceTypeLiteral, TidalResource
 
 
 fav_subcommand = typer.Typer()
+
+
+class FavoriteTracksPage(BaseModel):
+    class Entry(BaseModel):
+        created: datetime
+        item: dict
+
+    items: list[Entry]
+    totalNumberOfItems: int
+    limit: int
+
+
+def newest_favorite_track_ids(api):
+    entries = []
+    offset = 0
+    while True:
+        page = api.client.fetch(
+            FavoriteTracksPage, f"users/{api.user_id}/favorites/tracks",
+            {"countryCode": api.country_code, "limit": 100, "offset": offset,
+             "order": "DATE", "orderDirection": "DESC"}, expire_after=0,
+        )
+        entries.extend(page.items)
+        offset += len(page.items)
+        if offset >= page.totalNumberOfItems:
+            break
+        if not page.items:
+            raise ValueError("TIDAL returned an incomplete favorites page")
+    return list(dict.fromkeys(str(e.item["id"]) for e in
+                             sorted(entries, key=lambda e: e.created, reverse=True)))
+
+
+class SavedPlaylistsPage(BaseModel):
+    items: list[dict]
+    totalNumberOfItems: int
+
+
+def saved_playlist_ids(api):
+    """Include both saved and owned playlists; favorite IDs omit owned lists.
+
+    Endpoint also used by EbbLabs/python-tidal tidalapi/user.py.
+    """
+    ids = []
+    offset = 0
+    while True:
+        page = api.client.fetch(
+            SavedPlaylistsPage, f"users/{api.user_id}/playlistsAndFavoritePlaylists",
+            {"countryCode": api.country_code, "limit": 50, "offset": offset},
+            expire_after=0,
+        )
+        ids.extend(entry["playlist"]["uuid"] for entry in page.items)
+        offset += len(page.items)
+        if offset >= page.totalNumberOfItems:
+            break
+        if not page.items:
+            raise ValueError("TIDAL returned an incomplete saved playlists page")
+    return list(dict.fromkeys(ids))
 
 
 @fav_subcommand.command()
@@ -32,7 +90,10 @@ def fav(
     stats: dict[ResourceTypeLiteral, int] = dict()
 
     for resource_type in cast(list[ResourceTypeLiteral], TYPES):
-        resources = favorites_dict[resource_type.upper()]
+        resources = (newest_favorite_track_ids(ctx.obj.api) if resource_type == "track"
+                     else favorites_dict[resource_type.upper()])
+        if resource_type == "playlist":
+            resources = list(dict.fromkeys([*resources, *saved_playlist_ids(ctx.obj.api)]))
 
         stats[resource_type] = len(resources)
 

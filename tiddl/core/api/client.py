@@ -86,7 +86,7 @@ class TidalClient:
             f"{API_URL}/{endpoint}", params=params, expire_after=expire_after
         )
 
-        if res.status_code == 401 and self.on_token_expiry:
+        if res.status_code == 401 and self.on_token_expiry and _attempt < MAX_RETRIES:
             token = self.on_token_expiry()
 
             if token:
@@ -97,12 +97,17 @@ class TidalClient:
                 endpoint=endpoint,
                 params=params,
                 expire_after=expire_after,
-                _attempt=MAX_RETRIES - 1,
+                _attempt=_attempt + 1,
             )
 
         log.debug(
             f"{endpoint} {params} '{'HIT' if res.from_cache else 'MISS'}' [{res.status_code}]",
         )
+
+        if res.status_code != 200:
+            log.warning(f"TIDAL HTTP {res.status_code}: {endpoint}")
+            raise ApiError(status=res.status_code, subStatus="0",
+                           userMessage=f"TIDAL HTTP {res.status_code}: resource unavailable or request refused")
 
         try:
             data = res.json()

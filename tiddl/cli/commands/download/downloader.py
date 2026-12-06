@@ -84,6 +84,7 @@ class Downloader:
         self.match_existing_path_case = match_existing_path_case
         self.dolby_atmos_filter = dolby_atmos_filter
         self.get_playback_api = get_playback_api
+        self.item_locks: dict[int, asyncio.Lock] = {}
 
     def get_track_profile(self, track: Track) -> PlaybackProfile | None:
         if not self.get_playback_api:
@@ -119,6 +120,12 @@ class Downloader:
     async def download(
         self, item: Track | Video, file_path: Path
     ) -> tuple[Path | None, bool]:
+        async with self.item_locks.setdefault(item.id, asyncio.Lock()):
+            return await self._download(item, file_path)
+
+    async def _download(
+        self, item: Track | Video, file_path: Path
+    ) -> tuple[Path | None, bool]:
         """
         returns
         - Path `item_path` path of existing/downloaded item
@@ -144,6 +151,14 @@ class Downloader:
                     file_path,
                 )
             existing_file_path = self.get_path(self.scan_path, filename)
+            # Reuse old canonical files by TIDAL ID without renaming or retagging.
+            if not existing_file_path.exists() and self.skip_existing:
+                matches = sorted(
+                    p for p in (self.scan_path / "tracks").glob(f"{item.id} - *")
+                    if p.suffix.lower() in {".flac", ".m4a"} and p.is_file()
+                )
+                if matches:
+                    existing_file_path = matches[0]
             vibrant_color = item.album.vibrantColor
 
         elif isinstance(item, Video):
@@ -246,22 +261,24 @@ class Downloader:
             # TODO shouldnt session be reused instead of
             # creating new one on every download?
 
-            with NamedTemporaryFile(
-                "wb", delete=False, dir=download_path.parent
-            ) as tmp:
-                async with aiohttp.ClientSession(trust_env=True) as session:
-                    async with aiofiles.open(tmp.name, "wb") as f:
-                        for url in urls:
-                            async with session.get(url) as resp:
-                                async for chunk in resp.content.iter_chunked(
-                                    CHUNK_SIZE
-                                ):
-                                    await f.write(chunk)
-                                    self.rich_output.download_advance(
-                                        task_id, size=len(chunk)
-                                    )
-
-            shutil.move(tmp.name, download_path)
+            tmp_path = None
+            try:
+                with NamedTemporaryFile(
+                    "wb", delete=False, dir=download_path.parent
+                ) as tmp:
+                    tmp_path = Path(tmp.name)
+                    async with aiohttp.ClientSession(trust_env=True) as session:
+                        async with aiofiles.open(tmp.name, "wb") as f:
+                            for url in urls:
+                                async with session.get(url) as resp:
+                                    resp.raise_for_status()
+                                    async for chunk in resp.content.iter_chunked(CHUNK_SIZE):
+                                        await f.write(chunk)
+                                        self.rich_output.download_advance(task_id, size=len(chunk))
+                shutil.move(tmp_path, download_path)
+            finally:
+                if tmp_path is not None:
+                    tmp_path.unlink(missing_ok=True)
 
             try:
                 download_path.chmod(0o644)
