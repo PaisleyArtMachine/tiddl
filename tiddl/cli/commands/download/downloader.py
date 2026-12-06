@@ -148,8 +148,12 @@ class Downloader:
             # Reuse old canonical files by TIDAL ID without renaming or retagging.
             if not existing_file_path.exists() and self.skip_existing:
                 matches = sorted(
-                    p for p in (self.scan_path / "tracks").glob(f"{item.id} - *")
+                    p
+                    for pattern in (f"{item.id} - *", f"* - {item.id}.*")
+                    for p in (self.scan_path / "tracks").glob(pattern)
                     if p.suffix.lower() in {".flac", ".m4a"} and p.is_file()
+                    and (p.name.startswith(f"{item.id} - ")
+                         or p.stem.endswith(f" - {item.id}"))
                 )
                 if matches:
                     existing_file_path = matches[0]

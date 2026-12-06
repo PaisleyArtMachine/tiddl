@@ -43,7 +43,7 @@ def test_real_flac_credits_and_filename(tmp_path):
     tags = FLAC(path)
     assert tags['artist'] == ['Zebra', 'Alpha', 'Café', '日本 & O’Neil']
     assert tags['albumartist'] == ['Zebra']
-    assert format_template('tracks/{item.id} - {item.artist} - {item.title}', item=track) == 'tracks/42 - Zebra - Café.. 日本?  Song.*'
+    assert format_template('tracks/{item.artist} - {item.title} - {item.id}', item=track) == 'tracks/Zebra - Café.. 日本?  Song - 42.*'
 
 
 def test_exact_example():
@@ -52,9 +52,10 @@ def test_exact_example():
     assert _track_artist_names(track) == ['Zebra', 'Alpha', 'Café']
 
 
-def test_skip_existing_file_reused_in_album_playlist_m3u(tmp_path):
+@pytest.mark.parametrize("existing_name", ["42 - Old existing filename.flac", "Old existing filename - 42.flac"])
+def test_skip_existing_file_reused_in_album_playlist_m3u(tmp_path, existing_name):
     track = fixture_track()
-    old = tmp_path / 'tracks/42 - Old existing filename.flac'
+    old = tmp_path / 'tracks' / existing_name
     old.parent.mkdir()
     old.write_bytes(b'original audio and cue path')
     downloader = Downloader(Mock(), 3, Mock(), 'max', 'fhd', 'none', True, tmp_path, tmp_path)
@@ -252,7 +253,11 @@ def test_cli_interrupt_return_is_reported_as_incomplete(tmp_path, monkeypatch, c
     assert 'Run ended.' not in output
 
 
-def test_download_command_reuses_one_flac_across_library_sources(tmp_path, monkeypatch):
+@pytest.mark.parametrize("existing_template", [
+    "tracks/{item.id} - {item.artist} - {item.title}",
+    "tracks/{item.artist} - {item.title} - {item.id}",
+])
+def test_download_command_reuses_one_flac_across_library_sources(tmp_path, monkeypatch, existing_template):
     """Exercise the real command pipeline, rather than only its path helpers."""
     from datetime import datetime
     import hashlib
@@ -265,7 +270,7 @@ def test_download_command_reuses_one_flac_across_library_sources(tmp_path, monke
     from tiddl.core.api.models import Album
 
     track = fixture_track()
-    canonical = tmp_path / format_template('tracks/{item.id} - {item.artist} - {item.title}', item=track)
+    canonical = tmp_path / format_template(existing_template, item=track)
     canonical = canonical.with_suffix('.flac')
     canonical.parent.mkdir()
     subprocess.run(['ffmpeg','-v','error','-f','lavfi','-i','anullsrc=r=44100:cl=stereo',
@@ -294,7 +299,7 @@ def test_download_command_reuses_one_flac_across_library_sources(tmp_path, monke
     monkeypatch.setattr(CONFIG.m3u.templates,'album','m3u/album/{album.title}')
     monkeypatch.setattr(CONFIG.m3u.templates,'playlist','m3u/playlist/{playlist.title}')
     for kind in ('track','album','playlist'):
-        monkeypatch.setattr(CONFIG.templates,kind,'tracks/{item.id} - {item.artist} - {item.title}')
+        monkeypatch.setattr(CONFIG.templates,kind,'tracks/{item.artist} - {item.title} - {item.id}')
     console_text = io.StringIO()
     callbacks = []
     ctx = SimpleNamespace(params={},
