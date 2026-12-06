@@ -7,7 +7,7 @@ The launcher resolves its own folder, changes into it, and calls `./.venv/bin/py
 
 StudioDrive must be a mounted volume. The runner tests writes in the destination, tracks and M3U folders before it sends a TIDAL request. A kernel file lock prevents two new launchers from running together. The old launcher's lock is also honored and released on normal exit or interruption. An old lock left by a killed process must be checked before removal.
 
-The default run downloads favorite tracks newest-first, saved albums, and both saved and owned playlists. Three audio downloads can run at once. Completion order can differ from queue order. Common templates and a lookup by TIDAL track ID reuse one existing audio path across all library sources. Existing audio is skipped, with no metadata rewrite or modification-time update.
+The default run downloads favorite tracks newest-first, saved albums, and both saved and owned playlists. At most three library resources are active at once. Album and playlist pages finish before the next page is fetched. Three audio downloads can run at once. Completion order can differ from queue order. Common templates and a lookup by TIDAL track ID reuse one existing audio path across all library sources. Existing audio is skipped, with no metadata rewrite or modification-time update.
 
 The source starts from `test/pr427-primary-artist` at `d72a3d5cee692a4b4eb8c8775f152a2bf64fbab3`. This includes PR #427's Hi-Res/stereo playback profile change (`a7739f736b9b46f06e33e7b8a4eb350ec840050a`), which is absent from the released 3.4.4 code. The Mac additions:
 
@@ -29,6 +29,8 @@ A limited one-track download:
 ```sh
 ./Download-Library.command --track TRACK_ID
 ```
+
+Control-C is reported as an incomplete run. Final totals distinguish downloaded audio, unavailable requests and other failures. Missing lyrics are optional and do not make an audio download fail.
 
 The project test suite includes an actual generated FLAC, exact artist-order and Unicode checks, existing-file reuse and M3U checks, pagination, missing-drive protection, run locking, log redaction, and 404/429 handling. Tests do not replace the Finder GUI check. LaunchServices association can be checked without opening a window. Actual Finder/Terminal acceptance still requires the isolated automation desktop or a check by Matthew.
 

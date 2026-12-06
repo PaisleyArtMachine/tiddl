@@ -59,6 +59,8 @@ def test_skip_existing_file_reused_in_album_playlist_m3u(tmp_path):
     old.write_bytes(b'original audio and cue path')
     downloader = Downloader(Mock(), 3, Mock(), 'max', 'fhd', 'none', True, tmp_path, tmp_path)
     template = Path(format_template('tracks/{item.id} - {item.artist} - {item.title}', item=track))
+    # A catalog restriction must not hide an already-owned local audio file.
+    track.allowStreaming = False
     first = asyncio.run(downloader.download(track, template))
     second = asyncio.run(downloader.download(track, template))
     assert first == second == (old, False)
@@ -184,3 +186,128 @@ def test_launcher_resolves_moved_folder_with_spaces(tmp_path):
     assert 'Local check passed' in result.stdout
     assert str(moved / 'logs') in result.stdout
     assert list((moved / 'logs').glob('download-*.log'))
+
+
+def test_library_queue_starts_only_bounded_metadata_work():
+    from tiddl.cli.commands.download.queue import run_resource_queue
+    async def scenario():
+        started, completed = [], []
+        release = asyncio.Event()
+        async def handle(resource):
+            started.append(resource)
+            await release.wait()
+            completed.append(resource)
+        queue = asyncio.create_task(run_resource_queue(range(500), handle, 3))
+        await asyncio.sleep(0.01)
+        assert started == [0, 1, 2]
+        assert not completed
+        release.set()
+        await queue
+        assert sorted(completed) == list(range(500))
+    asyncio.run(scenario())
+
+
+def test_queue_continues_after_unavailable_and_cancels_on_rate_limit():
+    from tiddl.cli.commands.download.queue import run_resource_queue
+    async def scenario():
+        finished = []
+        async def handle(resource):
+            if resource == '404':
+                return  # The ordinary API-error wrapper reports and skips it.
+            if resource == '429':
+                raise runner.RateLimitStop('fixture cooldown')
+            await asyncio.sleep(0)
+            finished.append(resource)
+        await run_resource_queue(['404', 'valid', 'existing'], handle, 3)
+        assert sorted(finished) == ['existing', 'valid']
+        finished.clear()
+        with pytest.raises(runner.RateLimitStop):
+            await run_resource_queue(['429', 'must-not-start'], handle, 1)
+        assert not finished
+    asyncio.run(scenario())
+
+
+def test_cli_interrupt_return_is_reported_as_incomplete(tmp_path, monkeypatch, capsys):
+    import logging
+    import tiddl.cli.app as cli
+    monkeypatch.setattr(runner, 'ROOT', tmp_path)
+    monkeypatch.setattr(runner, 'LOGS', tmp_path / 'logs')
+    monkeypatch.setattr(runner, 'AUTH', tmp_path / 'auth')
+    (tmp_path / 'auth').mkdir()
+    monkeypatch.setattr(runner, 'preflight', lambda: None)
+    monkeypatch.setattr(runner, 'install_http_guard', lambda: None)
+    monkeypatch.setattr(runner, 'ensure_auth', lambda tee: None)
+    monkeypatch.setattr(cli, 'app', lambda *args, **kwargs: 130)
+    monkeypatch.setattr(sys, 'argv', ['run_library.py', '--track', '42'])
+    logger = logging.getLogger('tiddl')
+    old_handlers, old_level = logger.handlers[:], logger.level
+    try:
+        assert runner.main() == 130
+    finally:
+        logger.handlers = old_handlers
+        logger.setLevel(old_level)
+    output = capsys.readouterr().out
+    assert 'Stopped by user' in output
+    assert 'queue was not completed' in output
+    assert 'Run ended.' not in output
+
+
+def test_download_command_reuses_one_flac_across_library_sources(tmp_path, monkeypatch):
+    """Exercise the real command pipeline, rather than only its path helpers."""
+    from datetime import datetime
+    import hashlib
+    import io
+    from rich.console import Console
+    from tiddl.cli.commands.download import download_callback
+    from tiddl.cli.config import CONFIG
+    from tiddl.cli.utils.resource import TidalResource
+    from tiddl.core.api.exceptions import ApiError
+    from tiddl.core.api.models import Album
+
+    track = fixture_track()
+    canonical = tmp_path / format_template('tracks/{item.id} - {item.artist} - {item.title}', item=track)
+    canonical = canonical.with_suffix('.flac')
+    canonical.parent.mkdir()
+    subprocess.run(['ffmpeg','-v','error','-f','lavfi','-i','anullsrc=r=44100:cl=stereo',
+                    '-t','0.05',str(canonical)],check=True)
+    add_track_metadata(canonical, track)
+    before = hashlib.sha256(canonical.read_bytes()).hexdigest()
+    album = Album.model_construct(id=10,title='Fixture album',releaseDate=datetime(2026,1,1),
+        artist=track.artist,artists=track.artists,type='ALBUM',
+        mediaMetadata=Album.MediaMetadata(tags=['LOSSLESS']))
+    playlist = SimpleNamespace(uuid='fixture',title='Fixture playlist',created='2026-01-01',
+                               lastUpdated='2026-01-01',squareImage=None)
+    api = Mock()
+    def get_track(id):
+        if str(id) == '999':
+            raise ApiError(404,'0','Unavailable fixture track')
+        return track
+    api.get_track.side_effect = get_track
+    api.get_album.return_value = album
+    api.get_album_items_credits.return_value = SimpleNamespace(
+        items=[SimpleNamespace(item=track,credits=[])],limit=1,totalNumberOfItems=1)
+    api.get_playlist.return_value = playlist
+    api.get_playlist_items.return_value = SimpleNamespace(
+        items=[SimpleNamespace(item=track)],limit=1,totalNumberOfItems=1)
+    monkeypatch.setattr(CONFIG.m3u,'save',True)
+    monkeypatch.setattr(CONFIG.m3u,'allowed',['album','playlist'])
+    monkeypatch.setattr(CONFIG.m3u.templates,'album','m3u/album/{album.title}')
+    monkeypatch.setattr(CONFIG.m3u.templates,'playlist','m3u/playlist/{playlist.title}')
+    for kind in ('track','album','playlist'):
+        monkeypatch.setattr(CONFIG.templates,kind,'tracks/{item.id} - {item.artist} - {item.title}')
+    console_text = io.StringIO()
+    callbacks = []
+    ctx = SimpleNamespace(params={},
+        obj=SimpleNamespace(api=api,get_playback_api=None,console=Console(file=console_text),
+            resources=[TidalResource(type=kind,id=id) for kind,id in
+                [('track','999'),('track','42'),('album','10'),('playlist','fixture')]]),
+        invoke=lambda *a,**k:None,call_on_close=callbacks.append)
+    download_callback(ctx,DOWNLOAD_PATH=tmp_path,SCAN_PATH=tmp_path,THREADS_COUNT=3)
+    callbacks[0]()
+    assert 'Unavailable requests: 1; failed items/resources: 0' in console_text.getvalue()
+    api.get_track_stream.assert_not_called()
+    assert hashlib.sha256(canonical.read_bytes()).hexdigest() == before
+    files = list((tmp_path/'m3u').rglob('*.m3u'))
+    assert len(files) == 2
+    assert all(file.read_text().splitlines()[-1] == str(canonical) for file in files)
+    assert list((tmp_path/'tracks').glob('*.flac')) == [canonical]

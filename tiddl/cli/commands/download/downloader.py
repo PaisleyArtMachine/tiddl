@@ -132,12 +132,6 @@ class Downloader:
         - bool `was_downloaded`
         """
 
-        if not item.allowStreaming:
-            self.rich_output.console.print(
-                f"[red]Can't stream[/] {item.title} ({item.id})"
-            )
-            return None, False
-
         track_profile: PlaybackProfile | None = None
 
         if isinstance(item, Track):
@@ -192,6 +186,12 @@ class Downloader:
             )
             return None, False
 
+        if not item.allowStreaming:
+            self.rich_output.console.print(
+                f"[red]Can't stream[/] {item.title} ({item.id})"
+            )
+            return None, False
+
         should_extract_flac = False
 
         async with self.semaphore:
@@ -218,6 +218,10 @@ class Downloader:
                         return None, False
 
                 except ApiError as e:
+                    if e.status == 404:
+                        self.rich_output.unavailable += 1
+                    else:
+                        self.rich_output.failures += 1
                     log.error(f"{item.id=} {e=}")
                     self.rich_output.console.print(
                         f"[red]Error [{vibrant_color}]{item.title}[/] - {e.user_message}"
@@ -291,7 +295,8 @@ class Downloader:
                 elif isinstance(item, Video):
                     download_path = convert_to_mp4(download_path)
             except Exception as exc:
-                log.error(f"{should_extract_flac=}, {exc=}")
+                download_path.unlink(missing_ok=True)
+                raise RuntimeError(f"Audio conversion failed for item {item.id}") from exc
 
             task = self.rich_output.download_finish(
                 task_id=task_id,

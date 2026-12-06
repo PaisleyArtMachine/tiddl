@@ -30,6 +30,7 @@ from tiddl.cli.commands.subcommands import register_subcommands
 
 from .downloader import Downloader
 from .output import RichOutput
+from .queue import run_resource_queue
 
 download_command = typer.Typer(name="download")
 register_subcommands(download_command)
@@ -236,8 +237,25 @@ def download_callback(
                 self.cover = cover
                 self.album_review = album_review
 
+        processing_locks = {}
+
         async def handle_resource(resource: TidalResource):
             async def handle_item(
+                item: Track | Video,
+                file_path: str,
+                track_metadata: Metadata | None = None,
+            ) -> tuple[Path | None, Track | Video]:
+                try:
+                    async with processing_locks.setdefault(item.id, asyncio.Lock()):
+                        return await process_item(item, file_path, track_metadata)
+                except Exception as error:
+                    rich_output.failures += 1
+                    ctx.obj.console.print(f"[red]Failed item {item.id}: {type(error).__name__}[/]")
+                    if RAISE_ERRORS:
+                        raise
+                    return None, item
+
+            async def process_item(
                 item: Track | Video,
                 file_path: str,
                 track_metadata: Metadata | None = None,
@@ -254,52 +272,59 @@ def download_callback(
 
                 log.debug(f"{download_path=}, {was_downloaded=}")
 
-                if (
-                    CONFIG.metadata.enable
-                    and download_path
-                    # rewrite metadata when track was skipped due to already existing
-                    and (REWRITE_METADATA or was_downloaded)
-                ):
-                    if isinstance(item, Track):
-                        lyrics_subtitles = ""
+                try:
+                    if (
+                        CONFIG.metadata.enable
+                        and download_path
+                        # rewrite metadata when track was skipped due to already existing
+                        and (REWRITE_METADATA or was_downloaded)
+                    ):
+                        if isinstance(item, Track):
+                            lyrics_subtitles = ""
 
-                        if CONFIG.metadata.lyrics or CONFIG.download.write_lrc_file:
-                            try:
-                                lyrics_subtitles = ctx.obj.api.get_track_lyrics(
-                                    item.id
-                                ).subtitles
-                            except Exception as e:
-                                log.error(e)
+                            if CONFIG.metadata.lyrics or CONFIG.download.write_lrc_file:
+                                try:
+                                    lyrics_subtitles = ctx.obj.api.get_track_lyrics(
+                                        item.id
+                                    ).subtitles
+                                except Exception:
+                                    ctx.obj.console.print(f"No lyrics available for track {item.id}.")
 
-                        if (
-                            not track_metadata.cover
-                            and item.album.cover
-                            and CONFIG.metadata.cover
-                        ):
-                            track_metadata.cover = Cover(item.album.cover)
+                            if (
+                                not track_metadata.cover
+                                and item.album.cover
+                                and CONFIG.metadata.cover
+                            ):
+                                track_metadata.cover = Cover(item.album.cover)
 
-                        if track_metadata.cover and track_metadata.cover.data is None:
-                            track_metadata.cover.fetch_data()
+                            if track_metadata.cover and track_metadata.cover.data is None:
+                                track_metadata.cover.fetch_data()
 
-                        write_lrc_file(item, lyrics_subtitles, download_path)
+                            write_lrc_file(item, lyrics_subtitles, download_path)
 
-                        add_track_metadata(
-                            path=download_path,
-                            track=item,
-                            lyrics=lyrics_subtitles,
-                            album_artist=track_metadata.artist,
-                            cover_data=(
-                                track_metadata.cover.data
-                                if track_metadata.cover
-                                else None
-                            ),
-                            date=track_metadata.date,
-                            credits_contributors=track_metadata.credits,
-                            comment=track_metadata.album_review,
-                        )
+                            add_track_metadata(
+                                path=download_path,
+                                track=item,
+                                lyrics=lyrics_subtitles,
+                                album_artist=track_metadata.artist,
+                                cover_data=(
+                                    track_metadata.cover.data
+                                    if track_metadata.cover
+                                    else None
+                                ),
+                                date=track_metadata.date,
+                                credits_contributors=track_metadata.credits,
+                                comment=track_metadata.album_review,
+                            )
 
-                    elif isinstance(item, Video):
-                        add_video_metadata(path=download_path, video=item)
+                        elif isinstance(item, Video):
+                            add_video_metadata(path=download_path, video=item)
+
+                except BaseException:
+                    # A new file without its required tags is not a completed download.
+                    if was_downloaded and download_path:
+                        download_path.unlink(missing_ok=True)
+                    raise
 
                 if download_path and CONFIG.download.update_mtime:
                     try:
@@ -312,6 +337,7 @@ def download_callback(
             async def download_album(album: Album):
                 offset = 0
                 futures = []
+                tracks_with_path = []
 
                 cover: Cover | None = None
                 save_cover = ("album" in CONFIG.cover.allowed) and CONFIG.cover.save
@@ -384,11 +410,12 @@ def download_callback(
                             if RAISE_ERRORS:
                                 raise
 
+                    tracks_with_path.extend(await asyncio.gather(*futures))
+                    futures = []
                     offset += album_items.limit
                     if offset >= album_items.totalNumberOfItems:
                         break
 
-                tracks_with_path = await asyncio.gather(*futures)
 
                 save_m3u(
                     resource_type="album",
@@ -641,6 +668,7 @@ def download_callback(
                 case "playlist":
                     offset = 0
                     futures = []
+                    tracks_with_path = []
                     playlist_index = 0
                     playlist = ctx.obj.api.get_playlist(playlist_uuid=resource.id)
 
@@ -696,11 +724,12 @@ def download_callback(
                                 if RAISE_ERRORS:
                                     raise
 
+                        tracks_with_path.extend(await asyncio.gather(*futures))
+                        futures = []
                         offset += playlist_items.limit
                         if offset >= playlist_items.totalNumberOfItems:
                             break
 
-                    tracks_with_path = await asyncio.gather(*futures)
 
                     save_m3u(
                         resource_type="playlist",
@@ -738,17 +767,24 @@ def download_callback(
                 try:
                     await handle_resource(r)
                 except ApiError as e:
+                    if e.status == 404:
+                        rich_output.unavailable += 1
+                    else:
+                        rich_output.failures += 1
                     ctx.obj.console.print(f"[red]API Error:[/] {e} ({r})")
                     if RAISE_ERRORS:
                         raise
                 except Exception as e:
+                    rich_output.failures += 1
                     ctx.obj.console.print(f"[red]Error:[/] {e} ({r})")
                     if RAISE_ERRORS:
                         raise
 
-            await asyncio.gather(*(wrapper(r) for r in ctx.obj.resources))
+            await run_resource_queue(ctx.obj.resources, wrapper, THREADS_COUNT)
 
         rich_output.show_stats()
+        if rich_output.failures:
+            raise typer.Exit(code=1)
 
     def run():
         asyncio.run(download_resources())

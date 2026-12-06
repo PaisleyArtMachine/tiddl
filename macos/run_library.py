@@ -211,8 +211,14 @@ def main():
                 else:
                     commands = ['download', 'fav', '-t', 'track', '-t', 'album', '-t', 'playlist']
                 print('Starting tiddl: maximum quality, stereo, skip existing files. Press Control-C to stop.')
-                app(commands, standalone_mode=False)
-                print('Run ended. Check the unavailable-track messages and download totals above.')
+                result = app(commands, standalone_mode=False)
+                if isinstance(result, int) and result != 0:
+                    if result == 130:
+                        print('Stopped by user. The library queue was not completed.')
+                    else:
+                        print(f'Download run reported errors (status {result}). Review the totals and log above.')
+                    return result
+                print('Queue finished. Review the download, unavailable-request and failure totals above.')
                 return 0
             except RateLimitStop as error:
                 print(str(error))

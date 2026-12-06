@@ -63,6 +63,8 @@ class RichOutput:
 
         self.total_task = self.total_progress.add_task("Total", total=0, start=True)
         self.total_downloads = 0
+        self.unavailable = 0
+        self.failures = 0
 
     def total_increment(self, count: float = 1):
         task = self.total_progress._tasks.get(self.total_task)
@@ -91,6 +93,7 @@ class RichOutput:
 
     def show_stats(self):
         self.console.print(f"[green]Total downloads: {self.total_downloads}")
+        self.console.print(f"Unavailable requests: {self.unavailable}; failed items/resources: {self.failures}")
 
     def show_item_result(
         self, result_message: str, item_description: str, item_path: Path | None
