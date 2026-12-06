@@ -15,10 +15,12 @@ import time
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 
-ROOT = Path('/Users/matthewstanbro/Documents/tiddl')
+ROOT = Path(__file__).resolve().parent
+# Resolve source imports from this installation, even after the folder is moved.
+sys.path.insert(0, str(ROOT / 'source'))
 DEST = Path('/Volumes/StudioDrive/tiddl')
 LOGS = ROOT / 'logs'
-AUTH = Path('/Users/matthewstanbro/.tiddl')
+AUTH = Path(os.environ.get('TIDDL_PATH', str(Path.home() / '.tiddl')))
 
 
 class RateLimitStop(BaseException):

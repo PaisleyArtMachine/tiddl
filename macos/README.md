@@ -1,9 +1,9 @@
 # Mac library launcher
 
-Install location: `/Users/matthewstanbro/Documents/tiddl/Download-Library.command`.
+Keep `Download-Library.command`, `run_library.py`, `.venv`, and `source` in one project folder. The installed folder is `/Volumes/MattData/Matt Documents/tiddl`.
 Double-click this file in Finder. Terminal starts the library download and waits for Return when the run ends.
 
-The launcher uses the project `.venv/bin/python` explicitly. It sets PATH for FFmpeg, uses the existing `/Users/matthewstanbro/.tiddl` login and configuration, and writes all new logs to the project `logs` folder. Login links appear only when login is required. Login device codes are excluded from the run log. It does not open a browser.
+The launcher resolves its own folder, changes into it, and calls `./.venv/bin/python ./run_library.py`. The runner resolves its source and logs relative to its own file. Move the whole project folder together; copying only the launcher is not sufficient. It sets PATH for FFmpeg, uses the existing `/Users/matthewstanbro/.tiddl` login and configuration, and writes all new logs to the project `logs` folder. Login links appear only when login is required. Login device codes are excluded from the run log. It does not open a browser.
 
 StudioDrive must be a mounted volume. The runner tests writes in the destination, tracks and M3U folders before it sends a TIDAL request. A kernel file lock prevents two new launchers from running together. The old launcher's lock is also honored and released on normal exit or interruption. An old lock left by a killed process must be checked before removal.
 
@@ -20,13 +20,14 @@ The source starts from `test/pr427-primary-artist` at `d72a3d5cee692a4b4eb8c8775
 Local checks, with no TIDAL requests:
 
 ```sh
-/Users/matthewstanbro/Documents/tiddl/Download-Library.command --check
+cd "/Volumes/MattData/Matt Documents/tiddl"
+./Download-Library.command --check
 ```
 
 A limited one-track download:
 
 ```sh
-/Users/matthewstanbro/Documents/tiddl/Download-Library.command --track TRACK_ID
+./Download-Library.command --track TRACK_ID
 ```
 
 The project test suite includes an actual generated FLAC, exact artist-order and Unicode checks, existing-file reuse and M3U checks, pagination, missing-drive protection, run locking, log redaction, and 404/429 handling. Tests do not replace the Finder GUI check. LaunchServices association can be checked without opening a window. Actual Finder/Terminal acceptance still requires the isolated automation desktop or a check by Matthew.

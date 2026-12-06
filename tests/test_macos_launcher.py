@@ -167,3 +167,20 @@ def test_overlapping_launch_stops_before_preflight(tmp_path):
         assert result.returncode==1
         assert 'Another library download is running' in result.stdout
         assert 'Local check passed' not in result.stdout
+
+
+def test_launcher_resolves_moved_folder_with_spaces(tmp_path):
+    import shutil
+    moved = tmp_path / 'Moved Matt Documents' / 'tiddl'
+    moved.mkdir(parents=True)
+    macos = Path(__file__).parents[1] / 'macos'
+    for name in ('Download-Library.command', 'run_library.py'):
+        shutil.copy2(macos / name, moved / name)
+    (moved / '.venv').symlink_to(Path(sys.prefix), target_is_directory=True)
+    (moved / 'source').symlink_to(Path(__file__).parents[1], target_is_directory=True)
+    result = subprocess.run(['/bin/zsh', str(moved / 'Download-Library.command'), '--check'],
+                            cwd='/', capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert 'Local check passed' in result.stdout
+    assert str(moved / 'logs') in result.stdout
+    assert list((moved / 'logs').glob('download-*.log'))

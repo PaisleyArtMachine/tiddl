@@ -1,11 +1,12 @@
 #!/bin/zsh
 set -u
-export PATH="/Users/matthewstanbro/Documents/tiddl/.venv/bin:/opt/homebrew/bin:/Users/matthewstanbro/.local/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
-export TIDDL_PATH="/Users/matthewstanbro/.tiddl"
-export TIDDL_LOG_DIR="/Users/matthewstanbro/Documents/tiddl/logs"
+launcher_dir="${0:A:h}"
+export PATH="$launcher_dir/.venv/bin:/opt/homebrew/bin:$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+export TIDDL_PATH="${TIDDL_PATH:-$HOME/.tiddl}"
+export TIDDL_LOG_DIR="$launcher_dir/logs"
 umask 077
-cd /Users/matthewstanbro/Documents/tiddl || exit 1
-/usr/bin/caffeinate -i /Users/matthewstanbro/Documents/tiddl/.venv/bin/python /Users/matthewstanbro/Documents/tiddl/run_library.py "$@"
+cd "$launcher_dir" || exit 1
+/usr/bin/caffeinate -i ./.venv/bin/python ./run_library.py "$@"
 result=$?
 print ""
 print "Launcher ended with status $result."
